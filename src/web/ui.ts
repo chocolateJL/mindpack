@@ -22,14 +22,19 @@ export function renderWebUiHtml(): string {
       --radius: 12px;
     }
     * { box-sizing: border-box; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: transparent; }
+    *::-webkit-scrollbar-thumb { background: #30363d; border-radius: 999px; }
+    *::-webkit-scrollbar-thumb:hover { background: #484f58; }
+    html, body { height: 100%; }
     body {
       margin: 0; background: var(--bg); color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-      font-size: 14px; line-height: 1.55;
+      font-size: 14px; line-height: 1.55; overflow: hidden;
     }
-    .app-shell { min-height: 100vh; display: flex; flex-direction: column; }
+    .app-shell { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
     header {
-      position: sticky; top: 0; z-index: 20;
+      flex-shrink: 0; z-index: 20;
       display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
       padding: 10px 20px; background: var(--card); border-bottom: 1px solid var(--border);
     }
@@ -48,10 +53,11 @@ export function renderWebUiHtml(): string {
     .pill.blue { color: #79c0ff; border-color: #1f6feb88; }
     .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block; }
 
-    .body-wrap { flex: 1; display: flex; min-width: 0; }
+    .body-wrap { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
     aside {
       width: 236px; flex-shrink: 0; background: var(--sidebar); border-right: 1px solid var(--border);
       padding: 12px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
+      overflow-y: auto;
     }
     nav { display: flex; flex-direction: column; gap: 4px; }
     .nav-btn {
@@ -67,12 +73,16 @@ export function renderWebUiHtml(): string {
     }
     .nav-badge.muted { background: var(--content); color: var(--muted); border: 1px solid var(--border); }
 
-    main { flex: 1; min-width: 0; padding: 20px 24px 60px; max-width: 1280px; }
-    .page { display: none; }
-    .page.active { display: block; }
+    main {
+      flex: 1; min-width: 0; min-height: 0; padding: 16px 22px;
+      display: flex; flex-direction: column; overflow-y: auto;
+    }
+    .page { display: none; min-height: 0; }
+    .page.active { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+    .page-scroll { overflow-y: auto; flex: 1; min-height: 0; padding-right: 4px; }
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
-      padding: 16px; margin-bottom: 16px;
+      padding: 16px; margin-bottom: 14px;
     }
     .subcard {
       background: var(--content); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
@@ -80,7 +90,19 @@ export function renderWebUiHtml(): string {
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
     .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
     .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-    .split { display: grid; grid-template-columns: 340px 1fr; gap: 14px; align-items: start; }
+    .split {
+      display: grid; grid-template-columns: 350px 1fr; gap: 14px;
+      flex: 1; min-height: 0; overflow: hidden;
+    }
+    .pane-col {
+      display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+    }
+    .pane-scroll {
+      flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px;
+    }
+    .detail-pane {
+      margin-bottom: 0; display: flex; flex-direction: column; min-height: 0; overflow-y: auto;
+    }
     .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .between { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 
@@ -157,9 +179,14 @@ export function renderWebUiHtml(): string {
       padding: 1px 5px; font-size: 11px; font-family: monospace;
     }
     @media (max-width: 920px) {
-      .body-wrap { flex-direction: column; }
+      body { overflow: auto; }
+      .app-shell { height: auto; min-height: 100vh; overflow: visible; }
+      .body-wrap { flex-direction: column; overflow: visible; }
       aside { width: 100%; border-right: none; border-bottom: 1px solid var(--border); }
       nav { flex-direction: row; overflow-x: auto; }
+      main { overflow: visible; }
+      .split { overflow: visible; }
+      .pane-col, .pane-scroll, .detail-pane { overflow: visible; }
       .grid-2, .grid-3, .grid-4, .split { grid-template-columns: 1fr; }
     }
   </style>
@@ -233,7 +260,7 @@ export function renderWebUiHtml(): string {
         </div>
 
         <!-- COLLAPSIBLE INGEST & LIVE PROGRESS DRAWER -->
-        <div id="ingest-drawer" class="card" style="display:none;">
+        <div id="ingest-drawer" class="card" style="display:none; flex-shrink:0; max-height: 46vh; overflow-y:auto;">
           <div class="between" style="margin-bottom: 10px;">
             <div>
               <h2>扫描本地 AI 编程会话（含前置脱敏与费用预估）</h2>
@@ -310,7 +337,7 @@ export function renderWebUiHtml(): string {
         </div>
 
         <!-- TRIAGE 3 BUCKETS -->
-        <div class="grid-3" style="margin-bottom: 14px;">
+        <div class="grid-3" style="margin-bottom: 12px; flex-shrink:0;">
           <div class="card" style="margin-bottom:0; display:flex; flex-direction:column; justify-content:space-between; gap:10px;">
             <div>
               <div class="between">
@@ -347,8 +374,8 @@ export function renderWebUiHtml(): string {
 
         <!-- FLAGGED TRIAGE WORKBENCH -->
         <div class="split">
-          <div id="inbox-list"></div>
-          <div class="card" id="inbox-detail">
+          <div id="inbox-list" class="pane-scroll"></div>
+          <div class="card detail-pane" id="inbox-detail">
             <div class="muted">正在加载收件箱...</div>
           </div>
         </div>
@@ -356,7 +383,7 @@ export function renderWebUiHtml(): string {
 
       <!-- ================= PAGE 2: LIBRARY ================= -->
       <section id="page-library" class="page">
-        <div class="between" style="margin-bottom: 14px;">
+        <div class="between" style="margin-bottom: 12px; flex-shrink:0;">
           <div>
             <h1>我的资产库 · 永久属于你的经验复利</h1>
             <div id="library-stats" class="muted" style="margin-top:3px;">开放 Markdown + JSON 存储在你的本机目录。</div>
@@ -369,20 +396,20 @@ export function renderWebUiHtml(): string {
 
         <!-- SINGLE ITEMS VIEW -->
         <div id="lib-items-view" class="split">
-          <div>
-            <div class="row" style="margin-bottom: 8px;">
+          <div class="pane-col">
+            <div class="row" style="margin-bottom: 8px; flex-shrink:0;">
               <input id="lib-search" placeholder="过滤标题、标签、正文..." style="flex:1;" />
               <button class="btn secondary sm" onclick="loadLibrary()">刷新</button>
             </div>
-            <div id="lib-list"></div>
+            <div id="lib-list" class="pane-scroll"></div>
           </div>
-          <div class="card" id="lib-detail">
+          <div class="card detail-pane" id="lib-detail">
             <div class="muted">选择左侧一条经验，查看「经验正文」「给 AI 用的技能规则」「我的避坑红线」与「本地文件预览 (5)」。</div>
           </div>
         </div>
 
         <!-- TOPICS VIEW -->
-        <div id="lib-topics-view" style="display:none;">
+        <div id="lib-topics-view" class="page-scroll" style="display:none;">
           <div class="card">
             <div class="between" style="margin-bottom: 10px;">
               <div>
@@ -402,7 +429,7 @@ export function renderWebUiHtml(): string {
       </section>
 
       <!-- ================= PAGE 3: CONNECT & SHARE ================= -->
-      <section id="page-connect" class="page">
+      <section id="page-connect" class="page" style="overflow-y:auto;">
         <div class="card">
           <div class="between" style="margin-bottom: 12px;">
             <div>
@@ -443,7 +470,7 @@ export function renderWebUiHtml(): string {
       </section>
 
       <!-- ================= PAGE 4: SETTINGS (PURE OPEN-SOURCE) ================= -->
-      <section id="page-settings" class="page">
+      <section id="page-settings" class="page" style="overflow-y:auto;">
         <div class="card">
           <h1>模型 API 设置（BYOK · 仅加密保存于本机）</h1>
           <div class="muted" style="margin-top:3px;">只需填 1 个 API Key 即可启动，默认自动匹配该厂商最优双档模型；Key 绝不会写入任何导出资产包或 Git 仓库。</div>
@@ -1233,6 +1260,7 @@ export function renderWebUiHtml(): string {
     for (const u of res.units) {
       const div = document.createElement('div');
       div.className = 'list-item' + (u.unit_id === S.libSelectedId ? ' selected' : '');
+      div.dataset.uid = u.unit_id;
       const badge = u.review_status === 'approved' ? '<span class="pill green">已入库</span>' : '<span class="pill amber">待审阅</span>';
       div.innerHTML =
         '<div style="font-weight:600; font-size:13px; margin-bottom:4px;">' + esc(u.title) + '</div>' +
@@ -1249,7 +1277,9 @@ export function renderWebUiHtml(): string {
 
   async function selectLibraryUnit(unitId) {
     S.libSelectedId = unitId;
-    document.querySelectorAll('#lib-list .list-item').forEach((el) => el.classList.remove('selected'));
+    document.querySelectorAll('#lib-list .list-item').forEach((el) => {
+      el.classList.toggle('selected', el.dataset.uid === unitId);
+    });
     const b = await api('/api/vault/' + encodeURIComponent(unitId));
     renderLibraryDetail(b);
   }
@@ -1265,11 +1295,11 @@ export function renderWebUiHtml(): string {
         for (const f of b.flags) md = md.split(f.raw).join(f.placeholder);
       }
       bodyHtml =
-        '<textarea id="lib-edit-exp">' + esc(md) + '</textarea>' +
+        '<textarea id="lib-edit-exp" style="min-height:360px;">' + esc(md) + '</textarea>' +
         '<div class="row" style="margin-top:8px;"><button class="btn sm" id="btn-save-exp">保存正文修改</button></div>';
     } else if (S.libTab === 'skill') {
       bodyHtml =
-        '<textarea id="lib-edit-skill">' + esc(b.skillMarkdown) + '</textarea>' +
+        '<textarea id="lib-edit-skill" style="min-height:340px;">' + esc(b.skillMarkdown) + '</textarea>' +
         '<div class="row" style="margin-top:8px;"><button class="btn sm" id="btn-save-skill">保存技能规则</button></div>';
     } else if (S.libTab === 'redlines') {
       const pairs = b.trajectory.correction_pairs || [];
