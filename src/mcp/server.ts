@@ -6,6 +6,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { loadConfig } from '../config/providers.js';
 import { ExperienceVault } from '../storage/vault.js';
+import { recordMcpUsage } from './installer.js';
 
 export async function startMcpServer(vaultDirOverride?: string): Promise<void> {
   const config = loadConfig();
@@ -89,6 +90,12 @@ export async function startMcpServer(vaultDirOverride?: string): Promise<void> {
       const type = typeof params.type === 'string' ? params.type : undefined;
       const limit = typeof params.limit === 'number' ? params.limit : 8;
       const hits = vault.search(query, { type, limit });
+      recordMcpUsage({
+        tool: 'search_experiences',
+        query,
+        matchedCount: hits.length,
+        topTitle: hits[0]?.unit.title,
+      });
       return {
         content: [
           {
@@ -177,6 +184,12 @@ export async function startMcpServer(vaultDirOverride?: string): Promise<void> {
         }
         if (pairs.length >= limit) break;
       }
+      recordMcpUsage({
+        tool: 'get_correction_rules',
+        query: query || '*',
+        matchedCount: pairs.length,
+        topTitle: pairs[0]?.title ? String(pairs[0].title) : undefined,
+      });
       return {
         content: [{ type: 'text', text: JSON.stringify(pairs, null, 2) }],
       };

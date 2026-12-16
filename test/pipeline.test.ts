@@ -7,12 +7,14 @@ import test from 'node:test';
 import { parseClaudeCodeFile } from '../src/adapters/claude-code.js';
 import { PROVIDER_PRESETS } from '../src/config/providers.js';
 import { LlmClient } from '../src/llm/client.js';
+import { toggleMcpForTool } from '../src/mcp/installer.js';
 import { buildCostEstimateItem, prepareSessionForDistillation } from '../src/pipeline/cleaner.js';
-import { DistilledOutputSchema } from '../src/types/schema.js';
 import { dryRunDistillSession } from '../src/pipeline/distiller.js';
 import { computeMerkleRoot, computeSimHash64, simHashHammingDistance } from '../src/pipeline/fingerprint.js';
 import { redactText } from '../src/pipeline/redactor.js';
+import { detectTopicClusters, synthesizeTopicHandbook } from '../src/pipeline/topic-synthesizer.js';
 import { ExperienceVault } from '../src/storage/vault.js';
+import { DistilledOutputSchema } from '../src/types/schema.js';
 
 const FIXTURE_PATH = path.resolve('test/fixtures/claude-code-sample.jsonl');
 
@@ -305,4 +307,91 @@ test('Claude Code pure tool_result rows are classified as tool and Share-Mode ge
   assert.equal(redactedText.includes('test-ai-toy.withufuture.com'), false);
   assert.ok(redactedText.includes('127.0.0.1'));
   assert.ok(redactedText.includes('https://github.com/chocolateJL/mindpack'));
+});
+
+test('Vault privacy flags, inline redaction, topic clustering/synthesis, and vault migration work end-to-end', async () => {
+  const srcVaultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindpack-v22-src-'));
+  const dstVaultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindpack-v22-dst-'));
+
+  try {
+    const vault = new ExperienceVault(srcVaultDir);
+    const session = parseClaudeCodeFile(FIXTURE_PATH);
+    assert.ok(session);
+    const prepared = prepareSessionForDistillation(session);
+
+    const b1 = dryRunDistillSession(prepared);
+    b1.metadata.unit_id = 'exp_20261216_adp001';
+    b1.metadata.title = 'Tencent Cloud ADP Nginx SSE proxy fix';
+    b1.metadata.public_preview.tags = ['tencent-adp', 'nginx', 'sse'];
+    b1.experienceMarkdown = '# ADP Fix\nEndpoint https://test-adp.corp-demo.io via proxy 112.48.155.27 for AcmeClient.';
+    vault.saveUnit(b1);
+
+    const b2 = dryRunDistillSession(prepared);
+    b2.metadata.unit_id = 'exp_20261216_adp002';
+    b2.metadata.title = 'Tencent Cloud ADP production deploy script';
+    b2.metadata.public_preview.tags = ['tencent-adp', 'nginx', 'deploy'];
+    b2.experienceMarkdown = '# ADP Deploy\nCheck CRLF and default password before launch.';
+    vault.saveUnit(b2);
+
+    // 1. Privacy flag inspection & inline redaction
+    const flags = vault.inspectPrivacyFlags(b1, ['AcmeClient']);
+    assert.ok(flags.some((f) => f.raw === '112.48.155.27'));
+    assert.ok(flags.some((f) => f.raw === 'test-adp.corp-demo.io'));
+    assert.ok(flags.some((f) => f.raw === 'AcmeClient'));
+
+    const updated = vault.applyInlineRedaction(b1.metadata.unit_id, 'test-adp.corp-demo.io', '<BUSINESS_DOMAIN_1>');
+    assert.ok(updated);
+    assert.equal(updated.experienceMarkdown.includes('test-adp.corp-demo.io'), false);
+    assert.ok(updated.experienceMarkdown.includes('<BUSINESS_DOMAIN_1>'));
+
+    // 2. Topic clustering & offline handbook synthesis
+    const clusters = detectTopicClusters(vault.listUnits());
+    assert.equal(clusters.length, 1);
+    assert.equal(clusters[0].unitIds.length, 2);
+
+    const handbook = await synthesizeTopicHandbook([updated, b2], clusters[0].suggestedTitle);
+    vault.saveTopicHandbook(handbook);
+    assert.equal(vault.listTopicHandbooks().length, 1);
+    assert.ok(handbook.handbook_markdown.includes('ADP'));
+
+    // 3. Vault directory migration
+    const mig = vault.migrateVaultTo(dstVaultDir);
+    assert.equal(mig.movedUnits, 2);
+    assert.equal(mig.movedTopics, 1);
+    const dstVault = new ExperienceVault(dstVaultDir);
+    assert.equal(dstVault.listUnits().length, 2);
+    assert.equal(dstVault.listTopicHandbooks().length, 1);
+  } finally {
+    fs.rmSync(srcVaultDir, { recursive: true, force: true });
+    fs.rmSync(dstVaultDir, { recursive: true, force: true });
+  }
+});
+
+test('MCP auto-installer safely merges and removes mindpack in JSON & TOML configs with backup', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindpack-mcp-cfg-'));
+  try {
+    const jsonCfg = path.join(tmpDir, 'mcp.json');
+    fs.writeFileSync(jsonCfg, JSON.stringify({ mcpServers: { existing: { command: 'echo' } } }, null, 2), 'utf8');
+    const enableRes = toggleMcpForTool('cursor', true, 'E:/Antigravity_Project/mindpack/dist/cli.js', jsonCfg);
+    assert.equal(enableRes.enabled, true);
+    assert.ok(enableRes.backupPath && fs.existsSync(enableRes.backupPath));
+    const afterEnable = JSON.parse(fs.readFileSync(jsonCfg, 'utf8')) as { mcpServers: Record<string, unknown> };
+    assert.ok('existing' in afterEnable.mcpServers);
+    assert.ok('mindpack' in afterEnable.mcpServers);
+
+    toggleMcpForTool('cursor', false, 'E:/Antigravity_Project/mindpack/dist/cli.js', jsonCfg);
+    const afterDisable = JSON.parse(fs.readFileSync(jsonCfg, 'utf8')) as { mcpServers: Record<string, unknown> };
+    assert.ok('existing' in afterDisable.mcpServers);
+    assert.equal('mindpack' in afterDisable.mcpServers, false);
+
+    const tomlCfg = path.join(tmpDir, 'config.toml');
+    fs.writeFileSync(tomlCfg, 'model = "gpt-5"\n', 'utf8');
+    toggleMcpForTool('codex', true, 'E:/Antigravity_Project/mindpack/dist/cli.js', tomlCfg);
+    assert.match(fs.readFileSync(tomlCfg, 'utf8'), /\[mcp_servers\.mindpack\]/);
+    toggleMcpForTool('codex', false, 'E:/Antigravity_Project/mindpack/dist/cli.js', tomlCfg);
+    assert.doesNotMatch(fs.readFileSync(tomlCfg, 'utf8'), /\[mcp_servers\.mindpack\]/);
+    assert.match(fs.readFileSync(tomlCfg, 'utf8'), /model = "gpt-5"/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

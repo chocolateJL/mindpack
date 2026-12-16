@@ -11,12 +11,22 @@ import type {
   UnitMetadata,
 } from '../types/schema.js';
 import {
+  computeCanonicalHash,
   computeMerkleRoot,
+  computeSimHash64,
   encryptBufferWithPassphrase,
   simHashHammingDistance,
   tokenizeCjkAndLatin,
 } from '../pipeline/fingerprint.js';
 import { redactText } from '../pipeline/redactor.js';
+import type { TopicHandbook } from '../pipeline/topic-synthesizer.js';
+
+export interface PrivacyFlagItem {
+  raw: string;
+  label: string;
+  category: string;
+  placeholder: string;
+}
 
 export interface DuplicateMatch {
   existingUnitId: string;
@@ -34,13 +44,16 @@ export interface SearchResult {
 export class ExperienceVault {
   readonly rootDir: string;
   readonly unitsDir: string;
+  readonly topicsDir: string;
   readonly manifestPath: string;
 
   constructor(rootDir: string) {
     this.rootDir = rootDir;
     this.unitsDir = path.join(rootDir, 'units');
+    this.topicsDir = path.join(rootDir, 'topics');
     this.manifestPath = path.join(rootDir, 'manifest.json');
     fs.mkdirSync(this.unitsDir, { recursive: true });
+    fs.mkdirSync(this.topicsDir, { recursive: true });
   }
 
   saveUnit(bundle: ExperienceUnitBundle): { unitDir: string; duplicate?: DuplicateMatch } {
@@ -412,5 +425,158 @@ export class ExperienceVault {
       encrypted: Boolean(options?.passphrase),
       generalized: shouldGeneralize,
     };
+  }
+
+  inspectPrivacyFlags(bundle: ExperienceUnitBundle, customTerms: string[] = []): PrivacyFlagItem[] {
+    const combined = `${bundle.metadata.title}\n${bundle.experienceMarkdown}\n${bundle.skillMarkdown}`;
+    const found = new Map<string, PrivacyFlagItem>();
+
+    // Detect public IPs & business domains via share-mode redactor diff
+    const publicIpRegex =
+      /(?<![vV\d.])\b((?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})\b(?![\d.])/g;
+    let ipCounter = 1;
+    for (const m of combined.matchAll(publicIpRegex)) {
+      const ip = m[1];
+      if (!ip || ip.startsWith('127.') || ip.startsWith('10.') || ip.startsWith('192.168.') || ip === '0.0.0.0') {
+        continue;
+      }
+      if (!found.has(ip)) {
+        found.set(ip, {
+          raw: ip,
+          label: '公网 IP',
+          category: 'public_ip',
+          placeholder: `<PROXY_OR_PUBLIC_IP_${ipCounter++}>`,
+        });
+      }
+    }
+
+    const urlHostRegex = /\bhttps?:\/\/([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)/g;
+    let domCounter = 1;
+    for (const m of combined.matchAll(urlHostRegex)) {
+      const host = m[1];
+      if (!host) continue;
+      const check = redactText(`https://${host}`, { generalizeForSharing: true });
+      if (check.report.summary.total_redactions > 0 && !found.has(host)) {
+        found.set(host, {
+          raw: host,
+          label: '业务/测试域名',
+          category: 'business_domain',
+          placeholder: `<BUSINESS_DOMAIN_${domCounter++}>`,
+        });
+      }
+    }
+
+    let customCounter = 1;
+    for (const term of customTerms) {
+      const clean = term.trim();
+      if (clean.length < 2) continue;
+      if (combined.toLowerCase().includes(clean.toLowerCase()) && !found.has(clean)) {
+        found.set(clean, {
+          raw: clean,
+          label: '自定义敏感词',
+          category: 'custom_sensitive',
+          placeholder: `<REDACTED_CUSTOM_${customCounter++}>`,
+        });
+      }
+    }
+
+    return Array.from(found.values());
+  }
+
+  applyInlineRedaction(unitId: string, rawTerm: string, placeholder: string): ExperienceUnitBundle | null {
+    const bundle = this.getUnitBundle(unitId);
+    if (!bundle || !rawTerm) return null;
+
+    const escaped = rawTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(escaped, 'gi');
+    let count = 0;
+    const replaceStr = (s: string): string =>
+      s.replace(re, () => {
+        count += 1;
+        return placeholder;
+      });
+
+    bundle.experienceMarkdown = replaceStr(bundle.experienceMarkdown);
+    bundle.skillMarkdown = replaceStr(bundle.skillMarkdown);
+    bundle.metadata.title = replaceStr(bundle.metadata.title);
+    bundle.metadata.public_preview.summary = replaceStr(bundle.metadata.public_preview.summary);
+    bundle.trajectory = JSON.parse(replaceStr(JSON.stringify(bundle.trajectory))) as TrajectoryAsset;
+
+    if (count > 0) {
+      bundle.metadata.privacy.redactions_count += count;
+      bundle.redactionReport.summary.total_redactions += count;
+      bundle.redactionReport.summary.by_category.inline_manual =
+        (bundle.redactionReport.summary.by_category.inline_manual ?? 0) + count;
+      bundle.redactionReport.rules_triggered.push({
+        rule_id: 'INLINE_USER_REDACT',
+        category: 'inline_manual',
+        placeholder,
+        count,
+        action: 'masked',
+      });
+      bundle.metadata.fingerprints.canonical_content_hash = computeCanonicalHash([
+        bundle.metadata.title,
+        bundle.experienceMarkdown,
+        bundle.skillMarkdown,
+      ]);
+      bundle.metadata.fingerprints.simhash64 = computeSimHash64(
+        `${bundle.metadata.title}\n${bundle.experienceMarkdown}`,
+      );
+      bundle.metadata.updated_at = new Date().toISOString();
+      this.saveUnit(bundle);
+    }
+    return bundle;
+  }
+
+  saveTopicHandbook(handbook: TopicHandbook): string {
+    const dir = path.join(this.topicsDir, handbook.topic_id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'topic.json'), JSON.stringify(handbook, null, 2), 'utf8');
+    fs.writeFileSync(path.join(dir, 'handbook.md'), handbook.handbook_markdown, 'utf8');
+    return dir;
+  }
+
+  listTopicHandbooks(): TopicHandbook[] {
+    if (!fs.existsSync(this.topicsDir)) return [];
+    const results: TopicHandbook[] = [];
+    for (const entry of fs.readdirSync(this.topicsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const p = path.join(this.topicsDir, entry.name, 'topic.json');
+      if (!fs.existsSync(p)) continue;
+      try {
+        results.push(JSON.parse(fs.readFileSync(p, 'utf8')) as TopicHandbook);
+      } catch {
+        // skip
+      }
+    }
+    return results.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  }
+
+  migrateVaultTo(newRootDir: string): { movedUnits: number; movedTopics: number; targetDir: string } {
+    const resolvedTarget = path.resolve(newRootDir);
+    const resolvedCurrent = path.resolve(this.rootDir);
+    if (resolvedTarget === resolvedCurrent) {
+      return { movedUnits: 0, movedTopics: 0, targetDir: resolvedTarget };
+    }
+    fs.mkdirSync(resolvedTarget, { recursive: true });
+    const targetVault = new ExperienceVault(resolvedTarget);
+
+    let movedUnits = 0;
+    for (const u of this.listUnits()) {
+      const b = this.getUnitBundle(u.unit_id);
+      if (b) {
+        targetVault.saveUnit(b);
+        movedUnits += 1;
+      }
+    }
+
+    let movedTopics = 0;
+    for (const t of this.listTopicHandbooks()) {
+      targetVault.saveTopicHandbook(t);
+      movedTopics += 1;
+    }
+
+    targetVault.rebuildManifest();
+    return { movedUnits, movedTopics, targetDir: resolvedTarget };
   }
 }
