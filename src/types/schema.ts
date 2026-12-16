@@ -257,6 +257,7 @@ export interface CostEstimateItem {
   hasPotentialCorrections: boolean;
   hasVerificationEvidence: boolean;
   redactionsPreviewCount: number;
+  alreadyDistilled?: boolean;
   recommendedToDistill: boolean;
   skipReason?: string;
 }

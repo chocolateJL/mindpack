@@ -254,3 +254,55 @@ test('DistilledOutputSchema gracefully normalizes LLM category/type/env/score va
   assert.equal(parsed.correction_pairs[0].value_score, 0.95);
   assert.equal(parsed.pruned_trajectory[0].step, 1);
 });
+
+test('Claude Code pure tool_result rows are classified as tool and Share-Mode generalizes public IPs & business domains', () => {
+  const tmpFile = path.join(os.tmpdir(), `cc-tool-role-${Date.now()}.jsonl`);
+  fs.writeFileSync(
+    tmpFile,
+    [
+      JSON.stringify({
+        type: 'user',
+        sessionId: 'tool-sep',
+        message: { role: 'user', content: 'Please extract PDF text' },
+      }),
+      JSON.stringify({
+        type: 'user',
+        sessionId: 'tool-sep',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', is_error: true, content: 'ModuleNotFoundError: No module named pypdf — wrong path, fixed?' }],
+        },
+      }),
+      JSON.stringify({
+        type: 'assistant',
+        sessionId: 'tool-sep',
+        message: { role: 'assistant', content: 'Installing pypdf now.' },
+      }),
+    ].join('\n'),
+    'utf8',
+  );
+
+  try {
+    const parsed = parseClaudeCodeFile(tmpFile);
+    assert.ok(parsed);
+    assert.equal(parsed.messages[0].role, 'user');
+    assert.equal(parsed.messages[1].role, 'tool');
+    const prepared = prepareSessionForDistillation(parsed);
+    assert.equal(prepared.potentialCorrectionTurns.length, 0, 'Tool error must not count as human correction');
+    assert.equal(
+      prepared.verificationSignals.some((s) => s.type === 'user_confirmation'),
+      false,
+      'Tool output must not count as user confirmation',
+    );
+  } finally {
+    fs.rmSync(tmpFile, { force: true });
+  }
+
+  const shareText =
+    'Prod proxy 112.48.155.27 loopback 127.0.0.1 test URL https://test-ai-toy.withufuture.com/admin and OSS https://github.com/chocolateJL/mindpack';
+  const { redactedText } = redactText(shareText, { generalizeForSharing: true });
+  assert.equal(redactedText.includes('112.48.155.27'), false);
+  assert.equal(redactedText.includes('test-ai-toy.withufuture.com'), false);
+  assert.ok(redactedText.includes('127.0.0.1'));
+  assert.ok(redactedText.includes('https://github.com/chocolateJL/mindpack'));
+});

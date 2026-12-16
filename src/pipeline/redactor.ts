@@ -111,6 +111,59 @@ export interface RedactOptions {
   unitId?: string;
   customTerms?: string[];
   workspacePath?: string;
+  /**
+   * When true (recommended for external sharing / marketplace export),
+   * also generalizes public IPv4 addresses and non-public/business domains.
+   */
+  generalizeForSharing?: boolean;
+}
+
+const PUBLIC_SAFE_DOMAIN_SUFFIXES = [
+  'github.com',
+  'githubusercontent.com',
+  'gitlab.com',
+  'npmjs.org',
+  'npmjs.com',
+  'pypi.org',
+  'docs.rs',
+  'crates.io',
+  'nodejs.org',
+  'python.org',
+  'microsoft.com',
+  'learn.microsoft.com',
+  'apple.com',
+  'google.com',
+  'googleapis.com',
+  'openai.com',
+  'anthropic.com',
+  'claude.com',
+  'deepseek.com',
+  'bigmodel.cn',
+  'z.ai',
+  'openrouter.ai',
+  'cloudflare.com',
+  'amazonaws.com',
+  'docker.com',
+  'docker.io',
+  'nist.gov',
+  'ietf.org',
+  'w3.org',
+  'mozilla.org',
+  'stackoverflow.com',
+  'arxiv.org',
+  'openreview.net',
+  'huggingface.co',
+  'tencent.com',
+  'cloud.tencent.com',
+  'aliyun.com',
+  'example.com',
+  'example.org',
+  'localhost',
+];
+
+function isPublicSafeDomain(host: string): boolean {
+  const lower = host.toLowerCase();
+  return PUBLIC_SAFE_DOMAIN_SUFFIXES.some((s) => lower === s || lower.endsWith(`.${s}`));
 }
 
 export interface RedactResult {
@@ -218,6 +271,32 @@ export function redactText(input: string, options?: RedactOptions): RedactResult
       const fixed = rule.action === 'generalized' ? `<${rule.placeholderPrefix}>` : undefined;
       return recordHit(rule.ruleId, rule.category, rule.placeholderPrefix, rule.action, matched, fixed);
     });
+  }
+
+  // 5. Optional Share-Mode Generalization: strip public IPv4 addresses & private/business domains
+  if (options?.generalizeForSharing) {
+    // Public IPv4 (skip loopback 127.x, unspecified 0.0.0.0, and version-like strings preceded by v)
+    text = text.replace(
+      /(?<![vV\d.])\b((?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})\b(?![\d.])/g,
+      (matched) => {
+        if (matched.startsWith('127.') || matched === '0.0.0.0' || matched === '255.255.255.255') {
+          return matched;
+        }
+        return recordHit('NET_PUBLIC_IP', 'public_ip', 'PROXY_OR_PUBLIC_IP', 'generalized', matched);
+      },
+    );
+
+    // Non-public / business URLs & domains (keep well-known public/OSS domains intact)
+    text = text.replace(
+      /\b(https?:\/\/)([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)(:\d+)?/g,
+      (full, scheme: string, host: string, port: string | undefined) => {
+        if (isPublicSafeDomain(host) || /^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+          return full;
+        }
+        const ph = recordHit('NET_BUSINESS_DOMAIN', 'business_domain', 'BUSINESS_DOMAIN', 'generalized', host.toLowerCase());
+        return `${scheme}${ph}${port ?? ''}`;
+      },
+    );
   }
 
   const hits = Array.from(hitMap.values());

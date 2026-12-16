@@ -20,7 +20,7 @@ STRICT RULES:
 1. NEVER write a diary ("today we fixed some bugs"). Write actionable engineering/workflow knowledge.
 2. Preserve all placeholders like <REDACTED_API_KEY_1>, <WORKSPACE_ROOT>, <USER_HOME> verbatim.
 3. If the session is trivial small talk or unresolved with zero useful takeaway, set "worth_keeping": false.
-4. Pay special attention to turns marked [HUMAN_CORRECTION_SIGNAL] — extract them into "correction_pairs" with clear rejected_summary, human_critique, and chosen_summary.
+4. Pay special attention to turns marked [HUMAN_CORRECTION_SIGNAL] — ONLY extract genuine HUMAN interventions (from role="user") into "correction_pairs" with clear rejected_summary, human_critique, and chosen_summary. NEVER treat automated tool errors or missing-dependency tracebacks (from role="tool", e.g., ModuleNotFoundError, HTTP 404, missing binary) as human_critique.
 5. Output ONLY valid JSON matching the exact schema below. Use the primary language of the user's conversation (Chinese if the user wrote Chinese, English if English).
 
 REQUIRED JSON SCHEMA:

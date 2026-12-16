@@ -16,6 +16,7 @@ import {
   simHashHammingDistance,
   tokenizeCjkAndLatin,
 } from '../pipeline/fingerprint.js';
+import { redactText } from '../pipeline/redactor.js';
 
 export interface DuplicateMatch {
   existingUnitId: string;
@@ -303,17 +304,74 @@ export class ExperienceVault {
 
   exportShareablePack(
     outDir: string,
-    options?: { passphrase?: string; onlyApproved?: boolean },
-  ): { manifest: PackManifest; exportedUnits: number; encrypted: boolean } {
+    options?: {
+      passphrase?: string;
+      onlyApproved?: boolean;
+      generalizeForSharing?: boolean;
+      customTerms?: string[];
+    },
+  ): { manifest: PackManifest; exportedUnits: number; encrypted: boolean; generalized: boolean } {
     fs.mkdirSync(outDir, { recursive: true });
     const outVault = new ExperienceVault(outDir);
+    const shouldGeneralize = options?.generalizeForSharing !== false;
     let count = 0;
 
     for (const u of this.listUnits()) {
       if (u.privacy.level === 'private') continue;
       if (options?.onlyApproved && u.review_status !== 'approved') continue;
-      const bundle = this.getUnitBundle(u.unit_id);
-      if (!bundle) continue;
+      const rawBundle = this.getUnitBundle(u.unit_id);
+      if (!rawBundle) continue;
+
+      let bundle = rawBundle;
+      if (shouldGeneralize) {
+        const redactOpts = {
+          unitId: u.unit_id,
+          customTerms: options?.customTerms,
+          generalizeForSharing: true,
+        };
+        const expRes = redactText(rawBundle.experienceMarkdown, redactOpts);
+        const skillRes = redactText(rawBundle.skillMarkdown, redactOpts);
+        const trajRes = redactText(JSON.stringify(rawBundle.trajectory), redactOpts);
+        const sumRes = redactText(rawBundle.metadata.public_preview.summary, redactOpts);
+        const titleRes = redactText(rawBundle.metadata.title, redactOpts);
+        const extraRedactions =
+          expRes.report.summary.total_redactions +
+          skillRes.report.summary.total_redactions +
+          trajRes.report.summary.total_redactions;
+
+        bundle = {
+          ...rawBundle,
+          metadata: {
+            ...rawBundle.metadata,
+            title: titleRes.redactedText,
+            public_preview: {
+              ...rawBundle.metadata.public_preview,
+              summary: sumRes.redactedText,
+            },
+            privacy: {
+              ...rawBundle.metadata.privacy,
+              redactions_count: rawBundle.metadata.privacy.redactions_count + extraRedactions,
+            },
+          },
+          experienceMarkdown: expRes.redactedText,
+          skillMarkdown: skillRes.redactedText,
+          trajectory: JSON.parse(trajRes.redactedText) as TrajectoryAsset,
+          redactionReport: {
+            ...rawBundle.redactionReport,
+            summary: {
+              total_redactions: rawBundle.redactionReport.summary.total_redactions + extraRedactions,
+              by_category: {
+                ...rawBundle.redactionReport.summary.by_category,
+                ...expRes.report.summary.by_category,
+              },
+            },
+            rules_triggered: [
+              ...rawBundle.redactionReport.rules_triggered,
+              ...expRes.report.rules_triggered,
+            ],
+          },
+        };
+      }
 
       if (options?.passphrase) {
         const plainPayload = Buffer.from(
@@ -348,6 +406,11 @@ export class ExperienceVault {
     }
 
     const manifest = outVault.rebuildManifest('MindPack Exported Experience Asset Pack');
-    return { manifest, exportedUnits: count, encrypted: Boolean(options?.passphrase) };
+    return {
+      manifest,
+      exportedUnits: count,
+      encrypted: Boolean(options?.passphrase),
+      generalized: shouldGeneralize,
+    };
   }
 }

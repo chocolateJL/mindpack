@@ -30,21 +30,35 @@ function summarizeInput(input: unknown): string {
   }
 }
 
-function extractTextFromContent(content: unknown): { text: string; toolCalls: ToolCallEvent[] } {
+function extractTextFromContent(content: unknown): {
+  text: string;
+  toolCalls: ToolCallEvent[];
+  hasHumanText: boolean;
+  hasOnlyToolResults: boolean;
+} {
   if (typeof content === 'string') {
-    return { text: content, toolCalls: [] };
+    const trimmed = content.trim();
+    return {
+      text: content,
+      toolCalls: [],
+      hasHumanText: trimmed.length > 0,
+      hasOnlyToolResults: false,
+    };
   }
   if (!Array.isArray(content)) {
-    return { text: '', toolCalls: [] };
+    return { text: '', toolCalls: [], hasHumanText: false, hasOnlyToolResults: false };
   }
 
   const textParts: string[] = [];
   const toolCalls: ToolCallEvent[] = [];
+  let hasHumanText = false;
+  let toolResultCount = 0;
 
   for (const block of content) {
     if (!block || typeof block !== 'object') continue;
     const b = block as Record<string, unknown>;
     if (b.type === 'text' && typeof b.text === 'string') {
+      if (b.text.trim()) hasHumanText = true;
       textParts.push(b.text);
     } else if (b.type === 'tool_use') {
       toolCalls.push({
@@ -52,6 +66,7 @@ function extractTextFromContent(content: unknown): { text: string; toolCalls: To
         inputSummary: summarizeInput(b.input),
       });
     } else if (b.type === 'tool_result') {
+      toolResultCount += 1;
       const resultText =
         typeof b.content === 'string'
           ? b.content
@@ -73,7 +88,12 @@ function extractTextFromContent(content: unknown): { text: string; toolCalls: To
     }
   }
 
-  return { text: textParts.join('\n').trim(), toolCalls };
+  return {
+    text: textParts.join('\n').trim(),
+    toolCalls,
+    hasHumanText,
+    hasOnlyToolResults: toolResultCount > 0 && !hasHumanText,
+  };
 }
 
 export function parseClaudeCodeFile(filePath: string): RawSession | null {
@@ -126,16 +146,25 @@ export function parseClaudeCodeFile(filePath: string): RawSession | null {
       continue;
     }
 
-    const { text, toolCalls } = extractTextFromContent(msgObj.content ?? entry.content);
+    const { text, toolCalls, hasHumanText, hasOnlyToolResults } = extractTextFromContent(
+      msgObj.content ?? entry.content,
+    );
     if (!text && toolCalls.length === 0) continue;
 
-    if (rawRole === 'user' && !title && text.trim()) {
+    // Claude Code logs tool_result blocks inside type="user" rows; reclassify pure tool_result rows as "tool"
+    // so downstream human-correction & confirmation detectors never confuse machine tool errors with human input.
+    const effectiveRole: RawMessage['role'] =
+      rawRole === 'user' && (hasOnlyToolResults || Boolean(entry.isMeta))
+        ? 'tool'
+        : rawRole;
+
+    if (effectiveRole === 'user' && hasHumanText && !title && text.trim()) {
       title = text.trim().replace(/\s+/g, ' ').slice(0, 100);
     }
 
     messages.push({
       index: messages.length,
-      role: rawRole,
+      role: effectiveRole,
       content: text,
       timestamp: ts,
       toolCalls: toolCalls.length > 0 ? toolCalls : undefined,

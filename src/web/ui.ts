@@ -132,11 +132,30 @@ export function renderWebUiHtml(): string {
         <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
           <h3 style="margin:0;">待提炼会话清单</h3>
           <div class="row">
+            <label style="margin:0; display:flex; align-items:center; gap:6px; width:auto;">
+              <input type="checkbox" id="chk-skip-existing" checked style="width:auto;" /> 跳过已提炼
+            </label>
+            <label style="margin:0; display:flex; align-items:center; gap:6px; width:auto;">
+              并发
+              <select id="sel-concurrency" style="width:auto; padding:5px 8px;">
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3" selected>3</option>
+                <option value="4">4</option>
+              </select>
+            </label>
             <button class="btn secondary" id="btn-distill-dry">零费用预演（Dry-Run）</button>
             <button class="btn" id="btn-distill-llm">用我的 LLM API 开始双轨提炼</button>
+            <button class="btn danger" id="btn-distill-cancel" style="display:none;">中止任务</button>
           </div>
         </div>
-        <div id="distill-log" class="status-box" style="display:none; margin-bottom: 12px;"></div>
+        <div id="distill-progress-wrap" style="display:none; margin-bottom: 12px;">
+          <div style="height: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; margin-bottom: 8px;">
+            <div id="distill-progress-bar" style="height: 100%; width: 0%; background: var(--accent); transition: width 0.3s;"></div>
+          </div>
+          <div id="distill-log" class="status-box" style="margin-top:0;"></div>
+          <pre id="distill-live-lines" style="max-height: 180px; margin-top: 8px;"></pre>
+        </div>
         <table>
           <thead>
             <tr>
@@ -229,6 +248,9 @@ export function renderWebUiHtml(): string {
           <div class="row" style="margin-top: 12px;">
             <label style="margin:0; display:flex; align-items:center; gap:6px; width:auto;">
               <input type="checkbox" id="exp-only-approved" style="width:auto;" /> 仅导出已审阅通过 (Approved) 的单元
+            </label>
+            <label style="margin:0; display:flex; align-items:center; gap:6px; width:auto;">
+              <input type="checkbox" id="exp-generalize" checked style="width:auto;" /> 外发深度泛化脱敏（自动替换公网 IP 与非公开业务域名）
             </label>
           </div>
           <div class="row" style="margin-top: 14px;">
@@ -435,11 +457,13 @@ export function renderWebUiHtml(): string {
       for (const item of items) {
         const tr = document.createElement('tr');
         const signals = [];
+        if (item.alreadyDistilled) signals.push('<span class="pill green">已提炼</span>');
         if (item.hasPotentialCorrections) signals.push('<span class="pill amber">含人类纠偏信号</span>');
         if (item.hasVerificationEvidence) signals.push('<span class="pill green">有验证证据</span>');
         if (!item.recommendedToDistill) signals.push('<span class="pill red">' + (item.skipReason || '不建议') + '</span>');
+        const defaultChecked = item.recommendedToDistill && !item.alreadyDistilled;
         tr.innerHTML =
-          '<td><input type="checkbox" class="row-chk" value="' + item.sessionId + '" ' + (item.recommendedToDistill ? 'checked' : '') + ' /></td>' +
+          '<td><input type="checkbox" class="row-chk" value="' + item.sessionId + '" ' + (defaultChecked ? 'checked' : '') + ' /></td>' +
           '<td><span class="pill">' + item.tool + '</span></td>' +
           '<td>' + escapeHtml(item.title) + '</td>' +
           '<td>' + item.originalTurns + '</td>' +
@@ -455,34 +479,76 @@ export function renderWebUiHtml(): string {
       document.querySelectorAll('.row-chk').forEach((c) => { c.checked = e.target.checked; });
     });
 
+    let activeJobId = null;
+    let pollTimer = null;
+
     async function runDistill(dryRun) {
       const selectedIds = Array.from(document.querySelectorAll('.row-chk:checked')).map((c) => c.value);
+      const wrap = document.getElementById('distill-progress-wrap');
+      const bar = document.getElementById('distill-progress-bar');
       const log = document.getElementById('distill-log');
-      log.style.display = 'block';
+      const liveLines = document.getElementById('distill-live-lines');
+      const cancelBtn = document.getElementById('btn-distill-cancel');
+
+      wrap.style.display = 'block';
       if (selectedIds.length === 0) {
         log.textContent = '请至少勾选 1 个会话。';
         return;
       }
+
+      bar.style.width = '2%';
       log.textContent = dryRun
-        ? '正在零费用预演清洗与双轨资产生成...'
-        : '正在调用你的 LLM API 执行双轨经验提炼，请稍候...';
+        ? '正在启动零费用预演任务...'
+        : '正在启动并发双轨提炼任务...';
+      liveLines.textContent = '';
+
       try {
-        const res = await api('/api/distill', {
+        const started = await api('/api/distill/start', {
           method: 'POST',
           body: {
             targetPath: document.getElementById('scan-path').value.trim(),
             gitRepo: document.getElementById('git-repo').value.trim() || undefined,
             sessionIds: selectedIds,
             dryRun,
+            skipExisting: document.getElementById('chk-skip-existing').checked,
+            concurrency: Number(document.getElementById('sel-concurrency').value) || 3,
           },
         });
-        log.textContent =
-          '✅ 完成！成功入库 ' + res.created.length + ' 份标准经验单元，跳过 ' + res.skipped.length +
-          ' 份，实际消耗估算 $' + res.totalCostUsd.toFixed(5) + '。请切换到「2. 经验资产库」审阅！';
+        activeJobId = started.jobId;
+        cancelBtn.style.display = 'inline-block';
+
+        if (pollTimer) clearInterval(pollTimer);
+        const poll = async () => {
+          if (!activeJobId) return;
+          const job = await api('/api/distill/jobs/' + encodeURIComponent(activeJobId));
+          const pct = job.total > 0 ? Math.round((job.processed / job.total) * 100) : 100;
+          bar.style.width = pct + '%';
+          log.textContent =
+            '进度: ' + job.processed + ' / ' + job.total + ' (' + pct + '%) · 入库 ' + job.created.length +
+            ' · 跳过 ' + job.skipped.length + ' · 失败 ' + job.failed.length +
+            ' · 已估算费用 $' + job.totalCostUsd.toFixed(5) + ' · 状态: ' + job.status;
+          liveLines.textContent = (job.logs || []).slice(-18).join('\\n');
+          liveLines.scrollTop = liveLines.scrollHeight;
+
+          if (job.status !== 'running') {
+            clearInterval(pollTimer);
+            pollTimer = null;
+            cancelBtn.style.display = 'none';
+            activeJobId = null;
+          }
+        };
+        await poll();
+        pollTimer = setInterval(poll, 1500);
       } catch (e) {
         log.textContent = '❌ ' + e.message;
+        cancelBtn.style.display = 'none';
       }
     }
+
+    document.getElementById('btn-distill-cancel').addEventListener('click', async () => {
+      if (!activeJobId) return;
+      await api('/api/distill/jobs/' + encodeURIComponent(activeJobId) + '/cancel', { method: 'POST' });
+    });
 
     document.getElementById('btn-distill-dry').addEventListener('click', () => runDistill(true));
     document.getElementById('btn-distill-llm').addEventListener('click', () => runDistill(false));
@@ -633,10 +699,11 @@ export function renderWebUiHtml(): string {
             outDir: document.getElementById('exp-outdir').value.trim(),
             passphrase: document.getElementById('exp-passphrase').value || undefined,
             onlyApproved: document.getElementById('exp-only-approved').checked,
+            generalizeForSharing: document.getElementById('exp-generalize').checked,
             skillsOnly: false,
           },
         });
-        box.textContent = '✅ 导出成功！共 ' + res.exportedUnits + ' 份单元，加密=' + res.encrypted + '，Merkle Root: ' + res.merkleRoot;
+        box.textContent = '✅ 导出成功！共 ' + res.exportedUnits + ' 份单元，泛化脱敏=' + res.generalized + '，加密=' + res.encrypted + '，Merkle Root: ' + res.merkleRoot;
       } catch (e) {
         box.textContent = '❌ ' + e.message;
       }

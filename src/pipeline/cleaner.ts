@@ -107,8 +107,10 @@ export function prepareSessionForDistillation(
       repeatedCount = 0;
     }
 
+    const isGenuineHumanUser = msg.role === 'user' && !compacted.startsWith('[Tool Output]');
+
     const isPotentialCorrection =
-      msg.role === 'user' &&
+      isGenuineHumanUser &&
       cleanedTurns.length > 0 &&
       CORRECTION_PATTERNS.some((re) => re.test(compacted));
     if (isPotentialCorrection) {
@@ -125,8 +127,8 @@ export function prepareSessionForDistillation(
     }
 
     if (
-      msg.role === 'user' &&
-      msg.index >= Math.max(1, session.messages.length - 4) &&
+      isGenuineHumanUser &&
+      msg.index >= Math.max(1, session.messages.length - 6) &&
       CONFIRMATION_PATTERNS.some((re) => re.test(compacted)) &&
       !verificationSignals.some((s) => s.type === 'user_confirmation')
     ) {
@@ -154,22 +156,61 @@ export function prepareSessionForDistillation(
     });
   }
 
-  // Keep transcript within sane token budget (~24k chars max before LLM)
-  const transcriptLines = cleanedTurns.map((t) => {
+  // Human-spine priority truncation: keep ALL genuine human turns & their adjacent assistant turns first,
+  // and aggressively trim verbose tool-output turns when transcript exceeds token budget.
+  const MAX_TRANSCRIPT_CHARS = 26_000;
+  const formatTurn = (t: CleanedTurn, maxBodyChars?: number): string => {
     const flags: string[] = [];
     if (t.isPotentialCorrection) flags.push('HUMAN_CORRECTION_SIGNAL');
     if (t.hasToolError) flags.push('TOOL_ERROR');
     if (t.hasTestPass) flags.push('TEST_PASSED');
     const tag = flags.length > 0 ? ` [${flags.join(', ')}]` : '';
-    return `### Turn ${t.originalIndex} (${t.role})${tag}\n${t.content}`;
-  });
+    const body =
+      maxBodyChars && t.content.length > maxBodyChars
+        ? `${t.content.slice(0, maxBodyChars)}... [trimmed]`
+        : t.content;
+    return `### Turn ${t.originalIndex} (${t.role})${tag}\n${body}`;
+  };
 
-  let rawTranscript = transcriptLines.join('\n\n');
-  if (rawTranscript.length > 26_000) {
-    // Preserve beginning (problem statement), correction turns, and ending (resolution)
-    const head = rawTranscript.slice(0, 10_000);
-    const tail = rawTranscript.slice(-12_000);
-    rawTranscript = `${head}\n\n... [middle turns omitted for token budget] ...\n\n${tail}`;
+  let rawTranscript = cleanedTurns.map((t) => formatTurn(t)).join('\n\n');
+  if (rawTranscript.length > MAX_TRANSCRIPT_CHARS) {
+    // 1. Mark priority spine indices: first 2, last 4, all human user turns + immediate prev/next assistant, and test-pass turns
+    const keepSet = new Set<number>();
+    for (let i = 0; i < cleanedTurns.length; i++) {
+      const t = cleanedTurns[i];
+      if (i < 2 || i >= cleanedTurns.length - 4 || t.role === 'user' || t.hasTestPass) {
+        keepSet.add(i);
+        if (t.role === 'user') {
+          if (i - 1 >= 0 && cleanedTurns[i - 1].role === 'assistant') keepSet.add(i - 1);
+          if (i + 1 < cleanedTurns.length && cleanedTurns[i + 1].role === 'assistant') keepSet.add(i + 1);
+        }
+      }
+    }
+
+    const parts: string[] = [];
+    let skippedRun = 0;
+    for (let i = 0; i < cleanedTurns.length; i++) {
+      if (!keepSet.has(i)) {
+        skippedRun += 1;
+        continue;
+      }
+      if (skippedRun > 0) {
+        parts.push(`... [${skippedRun} intermediate tool/assistant turns omitted to preserve human spine] ...`);
+        skippedRun = 0;
+      }
+      const t = cleanedTurns[i];
+      const cap = t.role === 'tool' ? 400 : t.role === 'assistant' ? 900 : 1800;
+      parts.push(formatTurn(t, cap));
+    }
+    if (skippedRun > 0) {
+      parts.push(`... [${skippedRun} intermediate turns omitted] ...`);
+    }
+    rawTranscript = parts.join('\n\n');
+    if (rawTranscript.length > MAX_TRANSCRIPT_CHARS) {
+      const head = rawTranscript.slice(0, 12_000);
+      const tail = rawTranscript.slice(-12_500);
+      rawTranscript = `${head}\n\n... [middle turns omitted for token budget] ...\n\n${tail}`;
+    }
   }
 
   // Run local Privacy Gate BEFORE sending anything to an LLM
