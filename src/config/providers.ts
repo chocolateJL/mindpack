@@ -21,6 +21,21 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
     requiresApiKey: true,
     envKeyNames: ['ZHIPU_API_KEY', 'BIGMODEL_API_KEY', 'MINDPACK_API_KEY'],
   },
+  zhipu_coding: {
+    id: 'zhipu_coding',
+    name: '智谱 GLM Coding Plan (OpenAI 兼容)',
+    protocol: 'openai_compatible',
+    baseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4',
+    defaultFastModel: 'glm-4.7-flash',
+    defaultSmartModel: 'glm-5.4',
+    recommendedModels: [
+      { id: 'glm-4.7-flash', tier: 'fast', note: 'Coding Plan 高速初筛', inputPer1MUsd: 0, outputPer1MUsd: 0 },
+      { id: 'glm-4.7', tier: 'smart', note: 'Coding Plan 编程主力', inputPer1MUsd: 0, outputPer1MUsd: 0 },
+      { id: 'glm-5.4', tier: 'smart', note: 'Coding Plan 旗舰深度提炼', inputPer1MUsd: 0, outputPer1MUsd: 0 },
+    ],
+    requiresApiKey: true,
+    envKeyNames: ['ZHIPU_CODING_API_KEY', 'ZHIPU_API_KEY', 'BIGMODEL_API_KEY', 'MINDPACK_API_KEY'],
+  },
   zhipu_intl: {
     id: 'zhipu_intl',
     name: 'Zhipu Z.ai (国际站)',

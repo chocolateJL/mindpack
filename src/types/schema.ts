@@ -204,6 +204,7 @@ export interface PackManifest {
 
 export type ProviderId =
   | 'zhipu'
+  | 'zhipu_coding'
   | 'zhipu_intl'
   | 'deepseek'
   | 'openai'

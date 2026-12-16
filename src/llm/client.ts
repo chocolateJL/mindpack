@@ -76,7 +76,7 @@ export class LlmClient {
           { role: 'system', content: 'Reply with exactly: OK' },
           { role: 'user', content: 'ping' },
         ],
-        { temperature: 0, maxTokens: 16 },
+        { temperature: 0, maxTokens: 256 },
       );
       return {
         ok: true,
@@ -142,6 +142,7 @@ export class LlmClient {
     model: string,
     messages: ChatMessage[],
     options?: { jsonMode?: boolean; temperature?: number; maxTokens?: number },
+    allowJsonModeRetry = true,
   ): Promise<LlmResponse> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
@@ -182,10 +183,32 @@ export class LlmClient {
       }
 
       const data = JSON.parse(rawText) as {
-        choices?: Array<{ message?: { content?: string } }>;
+        choices?: Array<{
+          finish_reason?: string | null;
+          message?: { content?: string | null; reasoning_content?: string | null };
+        }>;
         usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
-      const content = data.choices?.[0]?.message?.content ?? '';
+      const choice = data.choices?.[0];
+      const content = choice?.message?.content ?? '';
+      const finishReason = choice?.finish_reason ?? 'unknown';
+      const reasoningContent = choice?.message?.reasoning_content ?? '';
+
+      if (!content.trim()) {
+        if (options?.jsonMode && allowJsonModeRetry) {
+          clearTimeout(timer);
+          return this.callOpenAiCompatible(
+            model,
+            messages,
+            { ...options, jsonMode: false },
+            false,
+          );
+        }
+        throw new Error(
+          `LLM returned empty content (${this.provider}/${model}, finish_reason=${finishReason}, reasoning_chars=${reasoningContent.length}). Raw snippet: ${rawText.slice(0, 400)}`,
+        );
+      }
+
       const inputTokens = data.usage?.prompt_tokens ?? Math.ceil(JSON.stringify(messages).length / 3.5);
       const outputTokens = data.usage?.completion_tokens ?? Math.ceil(content.length / 3.5);
 

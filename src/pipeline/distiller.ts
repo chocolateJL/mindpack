@@ -352,7 +352,7 @@ export async function distillSessionWithLlm(
           content: `Session title: ${prepared.session.title}\nVerification signals: ${JSON.stringify(prepared.verificationSignals)}\nPotential human corrections: ${prepared.potentialCorrectionTurns.length}\n\nExcerpt:\n${prepared.redactedTranscript.slice(0, 5000)}`,
         },
       ],
-      { jsonMode: true, temperature: 0, maxTokens: 256 },
+      { jsonMode: true, temperature: 0, maxTokens: 2048 },
     );
     totalInput += screenRes.inputTokens;
     totalOutput += screenRes.outputTokens;
@@ -391,7 +391,7 @@ ${prepared.redactedTranscript}`;
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: userPrompt },
     ],
-    { jsonMode: true, temperature: 0.2, maxTokens: 4096 },
+    { jsonMode: true, temperature: 0.2, maxTokens: 16384 },
   );
 
   totalInput += distillRes.inputTokens;

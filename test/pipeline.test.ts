@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { parseClaudeCodeFile } from '../src/adapters/claude-code.js';
+import { PROVIDER_PRESETS } from '../src/config/providers.js';
+import { LlmClient } from '../src/llm/client.js';
 import { buildCostEstimateItem, prepareSessionForDistillation } from '../src/pipeline/cleaner.js';
 import { dryRunDistillSession } from '../src/pipeline/distiller.js';
 import { computeMerkleRoot, computeSimHash64, simHashHammingDistance } from '../src/pipeline/fingerprint.js';
@@ -121,4 +124,86 @@ test('SimHash near-duplicate detection & Merkle root determinism', () => {
   const m1 = computeMerkleRoot(['sha256:aaa', 'sha256:bbb']);
   const m2 = computeMerkleRoot(['sha256:bbb', 'sha256:aaa']);
   assert.equal(m1, m2, 'Merkle root should be order-independent via canonical sorting');
+});
+
+test('LlmClient retries without response_format on empty content and emits diagnostic error when still empty', async () => {
+  assert.equal(PROVIDER_PRESETS.zhipu_coding.baseUrl, 'https://open.bigmodel.cn/api/coding/paas/v4');
+  assert.equal(PROVIDER_PRESETS.zhipu_coding.protocol, 'openai_compatible');
+
+  let mode: 'retry_succeeds' | 'always_empty' = 'retry_succeeds';
+  const seenResponseFormats: Array<unknown> = [];
+
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { response_format?: unknown };
+      seenResponseFormats.push(body.response_format);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (mode === 'retry_succeeds' && !body.response_format) {
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: { content: '{"ok":true}', reasoning_content: 'thought' },
+              },
+            ],
+            usage: { prompt_tokens: 10, completion_tokens: 5 },
+          }),
+        );
+      } else {
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: 'length',
+                message: { content: '   ', reasoning_content: 'long reasoning chain...' },
+              },
+            ],
+            usage: { prompt_tokens: 10, completion_tokens: 100 },
+          }),
+        );
+      }
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+
+  try {
+    const client = new LlmClient({
+      provider: 'deepseek',
+      protocol: 'openai_compatible',
+      baseUrl: `http://127.0.0.1:${addr.port}`,
+      apiKey: 'test-key',
+    });
+
+    const okRes = await client.chat('deepseek-v4-pro', [{ role: 'user', content: 'hi' }], {
+      jsonMode: true,
+      maxTokens: 2048,
+    });
+    assert.equal(okRes.content, '{"ok":true}');
+    assert.equal(seenResponseFormats.length, 2);
+    assert.deepEqual(seenResponseFormats[0], { type: 'json_object' });
+    assert.equal(seenResponseFormats[1], undefined);
+
+    mode = 'always_empty';
+    await assert.rejects(
+      () =>
+        client.chat('deepseek-v4-pro', [{ role: 'user', content: 'hi' }], {
+          jsonMode: true,
+          maxTokens: 2048,
+        }),
+      (err: Error) => {
+        assert.match(err.message, /deepseek\/deepseek-v4-pro/);
+        assert.match(err.message, /finish_reason=length/);
+        assert.match(err.message, /reasoning_chars=23/);
+        return true;
+      },
+    );
+  } finally {
+    server.close();
+  }
 });
