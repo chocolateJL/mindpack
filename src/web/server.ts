@@ -182,12 +182,14 @@ export function startWebServer(port = 4789): http.Server {
         const body = await readJsonBody(req);
         const current = loadConfig();
         const provider = String(body.provider ?? current.provider) as ProviderId;
+        const switchedProvider = provider !== current.provider;
+        const preset = PROVIDER_PRESETS[provider];
         const nextConfig: UserLlmConfig = {
           provider,
-          protocol: PROVIDER_PRESETS[provider]?.protocol ?? current.protocol,
-          baseUrl: String(body.baseUrl ?? current.baseUrl),
-          fastModel: String(body.fastModel ?? current.fastModel),
-          smartModel: String(body.smartModel ?? current.smartModel),
+          protocol: preset?.protocol ?? current.protocol,
+          baseUrl: String(body.baseUrl ?? (switchedProvider && preset ? preset.baseUrl : current.baseUrl)),
+          fastModel: String(body.fastModel ?? (switchedProvider && preset ? preset.defaultFastModel : current.fastModel)),
+          smartModel: String(body.smartModel ?? (switchedProvider && preset ? preset.defaultSmartModel : current.smartModel)),
           maxBudgetUsd: Number(body.maxBudgetUsd ?? current.maxBudgetUsd) || 2.0,
           customRedactTerms: Array.isArray(body.customRedactTerms)
             ? body.customRedactTerms.map(String)

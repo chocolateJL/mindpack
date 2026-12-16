@@ -70,6 +70,17 @@ test('End-to-end Claude Code parse -> clean -> redact -> dual-track pack -> sear
   assert.ok(bundle.metadata.fingerprints.canonical_content_hash.startsWith('sha256:'));
   assert.ok(bundle.metadata.fingerprints.simhash64.startsWith('0x'));
 
+  // Regression guard: neither dry-run output nor verification signals may leak raw secrets
+  const allOutputBlob = [
+    bundle.experienceMarkdown,
+    bundle.skillMarkdown,
+    JSON.stringify(bundle.trajectory),
+    JSON.stringify(prepared.verificationSignals),
+  ].join('\n');
+  for (const forbidden of ['sk-proj-1234567890', 'SuperSecret99', '192.168.1.50', 'C:\\Users\\Alice']) {
+    assert.equal(allOutputBlob.includes(forbidden), false, `Leaked secret in distilled output: ${forbidden}`);
+  }
+
   const tmpVaultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindpack-vault-'));
   const tmpExportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindpack-export-'));
   const tmpSkillsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindpack-skills-'));

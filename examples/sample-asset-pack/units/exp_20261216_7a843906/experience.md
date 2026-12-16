@@ -14,7 +14,7 @@ confidence: 0.85
 # [DryRun] 我在 Windows PowerShell 5.1 下用 Python zipfile 解压客户导出的中文压缩包 <WORKSPACE_ROOT>\data.
 
 ## 症状与背景
-我在 Windows PowerShell 5.1 下用 Python zipfile 解压客户导出的中文压缩包 C:\Users\Alice\projects\acme-importer\data.zip，文件名全是乱码，而且我用 && 连写命令直接报错。顺便我的测试 key 是 sk-proj-1234567890abcdefghijklmnop，数据库在 postgres://admin:SuperSecret99@192.168.1.50:5432/acme。
+我在 Windows PowerShell 5.1 下用 Python zipfile 解压客户导出的中文压缩包 <WORKSPACE_ROOT>\data.zip，文件名全是乱码，而且我用 && 连写命令直接报错。顺便我的测试 key 是 <REDACTED_API_KEY_1>，数据库在 <REDACTED_DB_URI_1>
 
 ## 踩过的误区（避免重复踩坑）
 - ❌ 你可以直接修改 Windows 系统区域设置开启 Beta UTF-8，然后把所有 info.filename 强制 decode('utf-8') 试试。

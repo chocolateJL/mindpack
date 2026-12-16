@@ -3,8 +3,8 @@
   "pack_id": "pack_20261216_001",
   "title": "MindPack Personal Experience Asset Pack",
   "author_did": null,
-  "created_at": "2026-12-16T08:52:13.554Z",
-  "updated_at": "2026-12-16T08:52:13.557Z",
+  "created_at": "2026-12-16T13:16:04.594Z",
+  "updated_at": "2026-12-16T13:16:04.596Z",
   "stats": {
     "units_count": 1,
     "approved_count": 0,
@@ -15,13 +15,13 @@
     ]
   },
   "integrity": {
-    "pack_merkle_root": "sha256:d2b0a9bb635a1d3f238f7a194b959f58ddc9b17afffb3958ac571d56db7c957f",
+    "pack_merkle_root": "sha256:6e98584e0cfb0d9cde09db292e1105e913dbb47283bbbe92cbca6a418abae481",
     "units": [
       {
         "unit_id": "exp_20261216_7a843906",
         "review_status": "pending",
         "privacy_level": "shareable_redacted",
-        "canonical_content_hash": "sha256:2b8efdbc55503895d889b14e26c6e3dbc5bcaed56c738864cc2eb8d0489a8c56",
+        "canonical_content_hash": "sha256:9cd224b343fcece52c843b21b45fb487c54379b8cb82d472dcb059d7aed4ae60",
         "simhash64": "0x32111a0b0103fc0e",
         "encrypted_blob_hash": null
       }

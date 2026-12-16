@@ -438,7 +438,7 @@ export function renderWebUiHtml(): string {
             </div>
             <button class="btn secondary sm" onclick="loadMcpPanel()">刷新检测</button>
           </div>
-          <div id="mcp-tools-grid" class="grid-4" style="margin-bottom: 14px;"></div>
+          <div id="mcp-tools-grid" class="grid-2" style="margin-bottom: 14px;"></div>
           <div id="mcp-feedback" class="muted" style="margin-bottom: 10px;"></div>
 
           <div class="subcard">
@@ -1047,7 +1047,7 @@ export function renderWebUiHtml(): string {
           '<td>' + (sigs.join(' ') || '<span class="muted">常规</span>') + '</td>' +
           '<td>' + item.redactionsPreviewCount + ' 处</td>' +
           '<td class="mono">$' + item.estimatedCostUsd.toFixed(5) + '</td>' +
-          '<td style="text-align:right;"><button class="btn secondary sm" onclick="openRawPreview(\\'' + esc(item.sessionId) + '\\', document.getElementById(\\'scan-path\\').value)">预览原文与脱敏</button></td>';
+          '<td style="text-align:right; white-space:nowrap;"><button class="btn secondary sm" style="white-space:nowrap;" onclick="openRawPreview(\\'' + esc(item.sessionId) + '\\', document.getElementById(\\'scan-path\\').value)">预览原文与脱敏</button></td>';
         tbody.appendChild(tr);
       }
       document.getElementById('scan-table-wrap').style.display = 'block';

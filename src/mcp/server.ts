@@ -136,12 +136,24 @@ export async function startMcpServer(vaultDirOverride?: string): Promise<void> {
         '\n---\n# Human Correction Pairs\n',
         JSON.stringify(bundle.trajectory.correction_pairs, null, 2),
       ].join('\n');
+      recordMcpUsage({
+        tool: 'get_experience_detail',
+        query: unitId,
+        matchedCount: 1,
+        topTitle: bundle.metadata.title,
+      });
       return { content: [{ type: 'text', text }] };
     }
 
     if (name === 'list_skills') {
       const onlyApproved = Boolean(params.only_approved);
       const units = vault.listUnits().filter((u) => !onlyApproved || u.review_status === 'approved');
+      recordMcpUsage({
+        tool: 'list_skills',
+        query: onlyApproved ? 'approved' : 'all',
+        matchedCount: units.length,
+        topTitle: units[0]?.title,
+      });
       return {
         content: [
           {

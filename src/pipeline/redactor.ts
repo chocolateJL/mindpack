@@ -279,7 +279,12 @@ export function redactText(input: string, options?: RedactOptions): RedactResult
     text = text.replace(
       /(?<![vV\d.])\b((?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})\b(?![\d.])/g,
       (matched) => {
-        if (matched.startsWith('127.') || matched === '0.0.0.0' || matched === '255.255.255.255') {
+        if (
+          matched.startsWith('127.') ||
+          matched.startsWith('169.254.') ||
+          matched === '0.0.0.0' ||
+          matched === '255.255.255.255'
+        ) {
           return matched;
         }
         return recordHit('NET_PUBLIC_IP', 'public_ip', 'PROXY_OR_PUBLIC_IP', 'generalized', matched);

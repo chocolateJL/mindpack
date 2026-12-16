@@ -437,7 +437,16 @@ export class ExperienceVault {
     let ipCounter = 1;
     for (const m of combined.matchAll(publicIpRegex)) {
       const ip = m[1];
-      if (!ip || ip.startsWith('127.') || ip.startsWith('10.') || ip.startsWith('192.168.') || ip === '0.0.0.0') {
+      if (
+        !ip ||
+        ip.startsWith('127.') ||
+        ip.startsWith('10.') ||
+        ip.startsWith('192.168.') ||
+        ip.startsWith('169.254.') ||
+        /^172\.(?:1[6-9]|2\d|3[0-1])\./.test(ip) ||
+        ip === '0.0.0.0' ||
+        ip === '255.255.255.255'
+      ) {
         continue;
       }
       if (!found.has(ip)) {

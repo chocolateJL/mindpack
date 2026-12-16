@@ -213,18 +213,23 @@ export function prepareSessionForDistillation(
     }
   }
 
-  // Run local Privacy Gate BEFORE sending anything to an LLM
-  const { redactedText, report } = redactText(rawTranscript, {
+  // Run local Privacy Gate BEFORE returning any cleaned turns, signals, title, or transcript
+  const redactOpts = {
     unitId: session.id,
     customTerms: options?.customRedactTerms,
     workspacePath: session.projectPath,
-  });
+  };
 
-  const redactedTitle = redactText(session.title || session.id, {
-    unitId: session.id,
-    customTerms: options?.customRedactTerms,
-    workspacePath: session.projectPath,
-  }).redactedText;
+  const { redactedText, report } = redactText(rawTranscript, redactOpts);
+  const redactedTitle = redactText(session.title || session.id, redactOpts).redactedText;
+  const redactedCleanedTurns: CleanedTurn[] = cleanedTurns.map((t) => ({
+    ...t,
+    content: redactText(t.content, redactOpts).redactedText,
+  }));
+  const redactedVerificationSignals = verificationSignals.map((sig) => ({
+    ...sig,
+    excerpt: sig.excerpt ? redactText(sig.excerpt, redactOpts).redactedText : sig.excerpt,
+  }));
 
   // Token estimation (rough CJK + Latin blended estimate: ~2.8 chars per token + system prompt)
   const estimatedInputTokens = Math.ceil(redactedText.length / 2.8) + 950;
@@ -233,7 +238,7 @@ export function prepareSessionForDistillation(
   let recommendedToDistill = true;
   let skipReason: string | undefined;
 
-  if (cleanedTurns.length < 2) {
+  if (redactedCleanedTurns.length < 2) {
     recommendedToDistill = false;
     skipReason = 'Too few turns (< 2)';
   } else if (redactedText.length < 180) {
@@ -243,11 +248,11 @@ export function prepareSessionForDistillation(
 
   return {
     session: { ...session, title: redactedTitle },
-    cleanedTurns,
+    cleanedTurns: redactedCleanedTurns,
     redactedTranscript: redactedText,
     redactionReport: report,
     potentialCorrectionTurns,
-    verificationSignals,
+    verificationSignals: redactedVerificationSignals,
     estimatedInputTokens,
     estimatedOutputTokens,
     recommendedToDistill,
