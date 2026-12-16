@@ -1,0 +1,37 @@
+{
+  "schema_version": "0.1",
+  "unit_id": "exp_20261216_7a843906",
+  "privacy_gate_passed": true,
+  "user_reviewed": false,
+  "summary": {
+    "total_redactions": 3,
+    "by_category": {
+      "local_abs_path": 1,
+      "api_key": 1,
+      "database_credential": 1
+    }
+  },
+  "rules_triggered": [
+    {
+      "rule_id": "PATH_WORKSPACE",
+      "category": "local_abs_path",
+      "placeholder": "<WORKSPACE_ROOT>",
+      "count": 1,
+      "action": "generalized"
+    },
+    {
+      "rule_id": "SECRET_OPENAI_OR_SK_KEY",
+      "category": "api_key",
+      "placeholder": "<REDACTED_API_KEY_1>",
+      "count": 1,
+      "action": "masked"
+    },
+    {
+      "rule_id": "SECRET_DB_CONN_URI",
+      "category": "database_credential",
+      "placeholder": "<REDACTED_DB_URI_1>",
+      "count": 1,
+      "action": "masked"
+    }
+  ]
+}

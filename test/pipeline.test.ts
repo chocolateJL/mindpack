@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { parseClaudeCodeFile } from '../src/adapters/claude-code.js';
+import { buildCostEstimateItem, prepareSessionForDistillation } from '../src/pipeline/cleaner.js';
+import { dryRunDistillSession } from '../src/pipeline/distiller.js';
+import { computeMerkleRoot, computeSimHash64, simHashHammingDistance } from '../src/pipeline/fingerprint.js';
+import { redactText } from '../src/pipeline/redactor.js';
+import { ExperienceVault } from '../src/storage/vault.js';
+
+const FIXTURE_PATH = path.resolve('test/fixtures/claude-code-sample.jsonl');
+
+test('Privacy Gate redacts API keys, DB URIs, private IPs, user paths, and custom terms', () => {
+  const sample = [
+    'OpenAI key sk-proj-1234567890abcdefghijklmnop',
+    'Zhipu key 0123456789abcdef0123456789abcdef.AbCdEfGhIjKlMnOpQr',
+    'DB postgres://admin:SuperSecret99@192.168.1.50:5432/acme',
+    'Path C:\\Users\\Alice\\projects\\acme-importer\\data.zip',
+    'Contact alice@acme.io or 13800138000 at AcmeSecretProject',
+  ].join('\n');
+
+  const { redactedText, report } = redactText(sample, {
+    customTerms: ['AcmeSecretProject'],
+    workspacePath: 'C:\\Users\\Alice\\projects\\acme-importer',
+  });
+
+  assert.equal(redactedText.includes('sk-proj-1234567890'), false);
+  assert.equal(redactedText.includes('0123456789abcdef0123456789abcdef'), false);
+  assert.equal(redactedText.includes('SuperSecret99'), false);
+  assert.equal(redactedText.includes('192.168.1.50'), false);
+  assert.equal(redactedText.includes('Alice'), false);
+  assert.equal(redactedText.includes('alice@acme.io'), false);
+  assert.equal(redactedText.includes('13800138000'), false);
+  assert.equal(redactedText.includes('AcmeSecretProject'), false);
+  assert.ok(redactedText.includes('<WORKSPACE_ROOT>'));
+  assert.ok(report.summary.total_redactions >= 7);
+});
+
+test('End-to-end Claude Code parse -> clean -> redact -> dual-track pack -> search -> encrypted export', () => {
+  const session = parseClaudeCodeFile(FIXTURE_PATH);
+  assert.ok(session, 'Should parse Claude Code fixture JSONL');
+  assert.equal(session.tool, 'claude_code');
+  assert.equal(session.messages.length, 5);
+
+  const prepared = prepareSessionForDistillation(session, {
+    customRedactTerms: ['acme-importer'],
+  });
+  assert.ok(prepared.potentialCorrectionTurns.length >= 1, 'Should detect human correction signal');
+  assert.ok(prepared.verificationSignals.length >= 1, 'Should detect verification evidence');
+  assert.equal(prepared.redactedTranscript.includes('SuperSecret99'), false);
+  assert.equal(prepared.redactedTranscript.includes('sk-proj-1234567890'), false);
+
+  const estimate = buildCostEstimateItem(prepared, 'zhipu', 'glm-5.4');
+  assert.equal(estimate.recommendedToDistill, true);
+  assert.ok(estimate.estimatedInputTokens > 100);
+  assert.ok(estimate.estimatedCostUsd > 0);
+
+  const bundle = dryRunDistillSession(prepared);
+  assert.ok(bundle.experienceMarkdown.includes('## 有效解法'));
+  assert.ok(bundle.skillMarkdown.includes('---'));
+  assert.ok(bundle.trajectory.correction_pairs.length >= 1);
+  assert.ok(bundle.metadata.fingerprints.canonical_content_hash.startsWith('sha256:'));
+  assert.ok(bundle.metadata.fingerprints.simhash64.startsWith('0x'));
+
+  const tmpVaultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindpack-vault-'));
+  const tmpExportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindpack-export-'));
+  const tmpSkillsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindpack-skills-'));
+
+  try {
+    const vault = new ExperienceVault(tmpVaultDir);
+    const { unitDir } = vault.saveUnit(bundle);
+
+    // Verify all 5 standard unit files + manifest.json exist
+    for (const file of ['unit.json', 'experience.md', 'skill.md', 'trajectory.json', 'redaction_report.json']) {
+      assert.ok(fs.existsSync(path.join(unitDir, file)), `Missing ${file}`);
+    }
+    assert.ok(fs.existsSync(path.join(tmpVaultDir, 'manifest.json')));
+
+    // Search works for Chinese & English tokens
+    const hits = vault.search('zipfile 乱码 PowerShell');
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].unit.unit_id, bundle.metadata.unit_id);
+
+    // Review status update
+    const updated = vault.updateUnit(bundle.metadata.unit_id, {
+      review_status: 'approved',
+      user_approved: true,
+    });
+    assert.equal(updated?.metadata.review_status, 'approved');
+
+    // Skills export
+    const exportedSkills = vault.exportSkillsDirectory(tmpSkillsDir, true);
+    assert.equal(exportedSkills.length, 1);
+
+    // Encrypted pack export
+    const encRes = vault.exportShareablePack(tmpExportDir, {
+      passphrase: 'test-passphrase-2026',
+      onlyApproved: true,
+    });
+    assert.equal(encRes.exportedUnits, 1);
+    assert.equal(encRes.encrypted, true);
+    assert.ok(fs.existsSync(path.join(tmpExportDir, 'units', bundle.metadata.unit_id, 'payload.enc.json')));
+  } finally {
+    fs.rmSync(tmpVaultDir, { recursive: true, force: true });
+    fs.rmSync(tmpExportDir, { recursive: true, force: true });
+    fs.rmSync(tmpSkillsDir, { recursive: true, force: true });
+  }
+});
+
+test('SimHash near-duplicate detection & Merkle root determinism', () => {
+  const h1 = computeSimHash64('Windows PowerShell 5.1 Python zipfile 中文乱码 cp437 gbk flag_bits 0x800');
+  const h2 = computeSimHash64('Windows PowerShell 5.1 Python zipfile 中文乱码 cp437 gbk flag_bits 0x800 解决方案');
+  const h3 = computeSimHash64('Kubernetes ingress TLS certificate renewal cert-manager letsencrypt');
+
+  const distNear = simHashHammingDistance(h1, h2);
+  const distFar = simHashHammingDistance(h1, h3);
+  assert.ok(distNear < distFar, `Expected near (${distNear}) < far (${distFar})`);
+
+  const m1 = computeMerkleRoot(['sha256:aaa', 'sha256:bbb']);
+  const m2 = computeMerkleRoot(['sha256:bbb', 'sha256:aaa']);
+  assert.equal(m1, m2, 'Merkle root should be order-independent via canonical sorting');
+});

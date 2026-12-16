@@ -1,0 +1,30 @@
+{
+  "name": "mindpack",
+  "version": "0.1.0",
+  "description": "Local-first open-source AI experience asset engine: extract, redact, distill, and pack AI coding & knowledge workflows into reusable Experience Cards, Agent Skills, and DPO Correction Pairs.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "bin": {
+    "mindpack": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/cli.ts",
+    "web": "tsx src/cli.ts serve",
+    "mcp": "tsx src/cli.ts mcp",
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}

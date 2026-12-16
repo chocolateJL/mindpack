@@ -1,0 +1,42 @@
+{
+  "schema_version": "0.1",
+  "unit_id": "exp_20261216_7a843906",
+  "type": "workflow",
+  "title": "[DryRun] 我在 Windows PowerShell 5.1 下用 Python zipfile 解压客户导出的中文压缩包 <WORKSPACE_ROOT>\\data.",
+  "review_status": "pending",
+  "public_preview": {
+    "summary": "从 claude_code 会话（5 轮）预清洗生成的样板结构，包含 1 条潜在人类纠偏信号与 3 处本地脱敏替换。",
+    "tags": [
+      "claude_code",
+      "dry-run"
+    ],
+    "env": {
+      "source_tool": "claude_code"
+    },
+    "has_skill": true,
+    "has_trajectory": true,
+    "correction_pairs_count": 1
+  },
+  "quality": {
+    "verified": true,
+    "confidence": 0.85,
+    "recurrence_count": 1
+  },
+  "privacy": {
+    "level": "shareable_redacted",
+    "redactions_count": 3,
+    "user_approved": false
+  },
+  "fingerprints": {
+    "canonical_content_hash": "sha256:2b8efdbc55503895d889b14e26c6e3dbc5bcaed56c738864cc2eb8d0489a8c56",
+    "simhash64": "0x32111a0b0103fc0e",
+    "encrypted_blob_hash": null
+  },
+  "source_ref": {
+    "tool": "claude_code",
+    "session_id": "cc_demo-cc-win-zip",
+    "source_file_hash": "8e50def7f1ecb9b11af57a9d94ae7a3e9c16e04dc31ddd19f9ed410812227ff1"
+  },
+  "created_at": "2026-12-16T08:52:13.549Z",
+  "updated_at": "2026-12-16T08:52:13.549Z"
+}
