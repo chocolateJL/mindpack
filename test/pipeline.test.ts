@@ -8,6 +8,7 @@ import { parseClaudeCodeFile } from '../src/adapters/claude-code.js';
 import { PROVIDER_PRESETS } from '../src/config/providers.js';
 import { LlmClient } from '../src/llm/client.js';
 import { buildCostEstimateItem, prepareSessionForDistillation } from '../src/pipeline/cleaner.js';
+import { DistilledOutputSchema } from '../src/types/schema.js';
 import { dryRunDistillSession } from '../src/pipeline/distiller.js';
 import { computeMerkleRoot, computeSimHash64, simHashHammingDistance } from '../src/pipeline/fingerprint.js';
 import { redactText } from '../src/pipeline/redactor.js';
@@ -206,4 +207,50 @@ test('LlmClient retries without response_format on empty content and emits diagn
   } finally {
     server.close();
   }
+});
+
+test('DistilledOutputSchema gracefully normalizes LLM category/type/env/score variations', () => {
+  const parsed = DistilledOutputSchema.parse({
+    worth_keeping: true,
+    type: 'debugging',
+    title: 'Fix missing scope update',
+    public_summary: 'Resolved missed file update in scope.',
+    tags: 'typescript',
+    env: { node: 22, os: null, shell: 'powershell' },
+    confidence: 92,
+    experience: {
+      symptoms_or_context: 'ctx',
+      dead_ends_to_avoid: 'single string dead end',
+      root_cause_or_rationale: 'cause',
+      solution_steps: 'steps',
+      verification: 'tests passed',
+    },
+    skill: {
+      name: 'scope-check',
+      description: 'Check scope before finishing',
+      triggers: ['scope'],
+      rules_markdown: '1. Check all files',
+    },
+    pruned_trajectory: [{ step: '0', role: 'assistant', intent_or_action: 'edit', tool: null, summary: 'did edit' }],
+    correction_pairs: [
+      {
+        pair_id: 'corr_01',
+        turn_index_original: '5',
+        category: 'scope_missing_update',
+        context_summary: 'ctx',
+        rejected_summary: 'missed file',
+        human_critique: 'update all files in scope',
+        chosen_summary: 'updated all files',
+        value_score: 95,
+      },
+    ],
+  });
+
+  assert.equal(parsed.type, 'troubleshooting');
+  assert.deepEqual(parsed.tags, ['typescript']);
+  assert.deepEqual(parsed.env, { node: '22', shell: 'powershell' });
+  assert.equal(parsed.confidence, 0.92);
+  assert.equal(parsed.correction_pairs[0].category, 'ignored_constraint');
+  assert.equal(parsed.correction_pairs[0].value_score, 0.95);
+  assert.equal(parsed.pruned_trajectory[0].step, 1);
 });

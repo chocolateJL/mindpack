@@ -54,7 +54,7 @@ REQUIRED JSON SCHEMA:
     {
       "pair_id": "corr_01",
       "turn_index_original": 4,
-      "category": "wrong_root_cause_fix",
+      "category": "wrong_root_cause_fix | wrong_architecture | ignored_constraint | tool_misuse | other",
       "context_summary": "...",
       "rejected_summary": "What the AI wrongly did or proposed",
       "human_critique": "How the human corrected or redirected it",

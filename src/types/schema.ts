@@ -261,56 +261,142 @@ export interface CostEstimateItem {
   skipReason?: string;
 }
 
+const EXPERIENCE_TYPES = ['troubleshooting', 'decision', 'playbook', 'workflow'] as const;
+const CORRECTION_CATEGORIES = [
+  'wrong_root_cause_fix',
+  'wrong_architecture',
+  'ignored_constraint',
+  'tool_misuse',
+  'other',
+] as const;
+
+function normalizeExperienceType(val: unknown): (typeof EXPERIENCE_TYPES)[number] {
+  const s = String(val ?? '').trim().toLowerCase();
+  if ((EXPERIENCE_TYPES as readonly string[]).includes(s)) {
+    return s as (typeof EXPERIENCE_TYPES)[number];
+  }
+  if (/debug|error|fix|bug|trouble/.test(s)) return 'troubleshooting';
+  if (/arch|design|decision|tradeoff/.test(s)) return 'decision';
+  if (/play|guide|recipe|skill/.test(s)) return 'playbook';
+  return 'workflow';
+}
+
+function normalizeCorrectionCategory(val: unknown): (typeof CORRECTION_CATEGORIES)[number] {
+  const s = String(val ?? '').trim().toLowerCase();
+  if ((CORRECTION_CATEGORIES as readonly string[]).includes(s)) {
+    return s as (typeof CORRECTION_CATEGORIES)[number];
+  }
+  if (/root|cause|bug|fix|diagnos/.test(s)) return 'wrong_root_cause_fix';
+  if (/arch|design|struct|refactor/.test(s)) return 'wrong_architecture';
+  if (/constraint|scope|miss|omit|req|rule|ignore|spec/.test(s)) return 'ignored_constraint';
+  if (/tool|cmd|command|bash|shell|cli|api/.test(s)) return 'tool_misuse';
+  return 'other';
+}
+
+function normalizeScore(val: unknown, fallback = 0.8): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  const scaled = n > 1 && n <= 100 ? n / 100 : n;
+  return Math.max(0, Math.min(1, scaled));
+}
+
+function normalizeStringArray(val: unknown): string[] {
+  if (Array.isArray(val)) {
+    return val.map((v) => (v == null ? '' : String(v).trim())).filter(Boolean);
+  }
+  if (typeof val === 'string' && val.trim()) {
+    return [val.trim()];
+  }
+  return [];
+}
+
+function normalizeEnvRecord(val: unknown): Record<string, string> {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (v === null || v === undefined || v === '') continue;
+    out[k] = typeof v === 'string' ? v : JSON.stringify(v);
+  }
+  return out;
+}
+
+const tolerantString = (fallback = '') =>
+  z.preprocess((v) => (v == null ? fallback : typeof v === 'string' ? v : JSON.stringify(v)), z.string());
+
 export const DistilledOutputSchema = z.object({
-  worth_keeping: z.boolean(),
-  skip_reason: z.string().optional(),
-  type: z.enum(['troubleshooting', 'decision', 'playbook', 'workflow']),
-  title: z.string().min(3),
-  public_summary: z.string().min(10),
-  tags: z.array(z.string()).default([]),
-  env: z.record(z.string()).default({}),
-  confidence: z.number().min(0).max(1).default(0.8),
-  experience: z.object({
-    symptoms_or_context: z.string(),
-    dead_ends_to_avoid: z.array(z.string()).default([]),
-    root_cause_or_rationale: z.string(),
-    solution_steps: z.string(),
-    verification: z.string(),
-  }),
-  skill: z.object({
-    name: z.string(),
-    description: z.string(),
-    triggers: z.array(z.string()).default([]),
-    rules_markdown: z.string(),
-  }),
+  worth_keeping: z.preprocess((v) => (typeof v === 'boolean' ? v : v !== 'false' && Boolean(v)), z.boolean()),
+  skip_reason: z.preprocess((v) => (v == null ? undefined : String(v)), z.string().optional()),
+  type: z.preprocess(normalizeExperienceType, z.enum(EXPERIENCE_TYPES)),
+  title: z.preprocess((v) => {
+    const s = String(v ?? '').trim();
+    return s.length >= 2 ? s : 'Untitled Experience';
+  }, z.string()),
+  public_summary: z.preprocess((v) => {
+    const s = String(v ?? '').trim();
+    return s || 'Distilled engineering experience unit.';
+  }, z.string()),
+  tags: z.preprocess(normalizeStringArray, z.array(z.string())),
+  env: z.preprocess(normalizeEnvRecord, z.record(z.string())),
+  confidence: z.preprocess((v) => normalizeScore(v, 0.8), z.number().min(0).max(1)),
+  experience: z
+    .object({
+      symptoms_or_context: tolerantString(''),
+      dead_ends_to_avoid: z.preprocess(normalizeStringArray, z.array(z.string())),
+      root_cause_or_rationale: tolerantString(''),
+      solution_steps: tolerantString(''),
+      verification: tolerantString(''),
+    })
+    .default({
+      symptoms_or_context: '',
+      dead_ends_to_avoid: [],
+      root_cause_or_rationale: '',
+      solution_steps: '',
+      verification: '',
+    }),
+  skill: z
+    .object({
+      name: tolerantString('reusable-skill'),
+      description: tolerantString(''),
+      triggers: z.preprocess(normalizeStringArray, z.array(z.string())),
+      rules_markdown: tolerantString(''),
+    })
+    .default({
+      name: 'reusable-skill',
+      description: '',
+      triggers: [],
+      rules_markdown: '',
+    }),
   pruned_trajectory: z
     .array(
       z.object({
-        step: z.number().int().positive(),
-        role: z.enum(['user', 'assistant']),
-        intent_or_action: z.string(),
-        tool: z.string().optional(),
-        summary: z.string(),
+        step: z.preprocess((v) => {
+          const n = Math.floor(Number(v));
+          return Number.isFinite(n) && n > 0 ? n : 1;
+        }, z.number().int().positive()),
+        role: z.preprocess(
+          (v) => (String(v ?? '').toLowerCase() === 'user' ? 'user' : 'assistant'),
+          z.enum(['user', 'assistant']),
+        ),
+        intent_or_action: tolerantString('action'),
+        tool: z.preprocess((v) => (v == null || v === '' ? undefined : String(v)), z.string().optional()),
+        summary: tolerantString(''),
       }),
     )
     .default([]),
   correction_pairs: z
     .array(
       z.object({
-        pair_id: z.string(),
-        turn_index_original: z.number().int().nonnegative(),
-        category: z.enum([
-          'wrong_root_cause_fix',
-          'wrong_architecture',
-          'ignored_constraint',
-          'tool_misuse',
-          'other',
-        ]),
-        context_summary: z.string(),
-        rejected_summary: z.string(),
-        human_critique: z.string(),
-        chosen_summary: z.string(),
-        value_score: z.number().min(0).max(1),
+        pair_id: tolerantString('corr_01'),
+        turn_index_original: z.preprocess((v) => {
+          const n = Math.floor(Number(v));
+          return Number.isFinite(n) && n >= 0 ? n : 0;
+        }, z.number().int().nonnegative()),
+        category: z.preprocess(normalizeCorrectionCategory, z.enum(CORRECTION_CATEGORIES)),
+        context_summary: tolerantString(''),
+        rejected_summary: tolerantString(''),
+        human_critique: tolerantString(''),
+        chosen_summary: tolerantString(''),
+        value_score: z.preprocess((v) => normalizeScore(v, 0.8), z.number().min(0).max(1)),
       }),
     )
     .default([]),
