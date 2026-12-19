@@ -162,6 +162,18 @@ export function startWebServer(port = 4789): http.Server {
         return;
       }
 
+      if (method === 'GET' && url.pathname === '/favicon.ico') {
+        const icoPath = path.resolve(thisDir, '..', '..', 'public', 'favicon.ico');
+        if (fs.existsSync(icoPath)) {
+          res.writeHead(200, { 'Content-Type': 'image/x-icon', 'Cache-Control': 'public, max-age=86400' });
+          res.end(fs.readFileSync(icoPath));
+        } else {
+          res.writeHead(204);
+          res.end();
+        }
+        return;
+      }
+
       // ===== CONFIG & LLM KEY =====
       if (method === 'GET' && url.pathname === '/api/config') {
         const config = loadConfig();
